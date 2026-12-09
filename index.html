@@ -8,13 +8,13 @@
 <h1>Калькулятор цены маркетплейса</h1>
 <p>Рекомендация по артикулу на основе себестоимости и накопленных отчётов.</p>
 <section class="panel"><h2>Загрузка данных</h2><div class="uploads">
-<label class="import">Себестоимость по артикулам<input id="costFile" type="file" accept=".xlsx,.csv"><small>Новый файл обновляет перечисленные в нём артикулы.</small></label>
+<label class="import">Себестоимость по артикулам<input id="costFile" type="file" accept=".xls,.xlsx,.csv"><small>Новый файл обновляет перечисленные в нём артикулы.</small></label>
 <label class="import">Детализированные отчёты<input id="reportFiles" type="file" multiple accept=".xlsx,.csv"><small>Новые отчёты добавляются к истории.</small></label>
-</div><p id="status" role="status"></p><details><summary>История загрузок и форматы файлов</summary><p id="history"></p><p>CSV (UTF-8 или Windows-1251) и XLSX. В книге используется первая таблица с распознанными заголовками.</p>
+</div><p id="status" role="status"></p><details><summary>История загрузок и форматы файлов</summary><p id="history"></p><p>Себестоимость: XLS, XLSX или CSV. Отчёты: XLSX или CSV. В книге используется первая таблица с распознанными заголовками.</p>
 <p>Себестоимость <a id="costTemplate" download="себестоимость.csv">↓ шаблон CSV</a><br><code>Артикул;Наименование;Себестоимость</code></p>
 <p>Отчёт <a id="reportTemplate" download="детализация.csv">↓ шаблон CSV</a><br><code>Артикул;Операция;Количество;Цена продавца;Цена покупателя;К перечислению;Расход: Логистика</code></p>
 <p>В универсальном отчёте цены указываются за штуку, перечисление и расходы — суммой за строку. Продажи и возвраты указываются отдельными строками с положительными суммами перечисления. Дополнительные денежные колонки начинайте с «Расход:». Положительное значение означает удержание, отрицательное — возмещение. Для операций вне продажи указывайте «Услуга». Добавьте «ID операции», если отчёты могут пересекаться.</p>
-<p>Для Wildberries используйте детализацию отчёта реализации и один тип артикула в обеих таблицах. При наличии нескольких колонок артикулов сначала используется артикул продавца. В файле себестоимости храните артикулы с ведущими нулями как текст. Загружайте периоды без пересечений, если в выгрузках нет ID операций. <a href="https://seller.wildberries.ru/instructions/ru/ru/material/how-to-read-fimancial-reports-detalization">Справка Wildberries</a></p></details></section>
+<p>Для Wildberries калькулятор сопоставляет «Артикул WB» из таблицы себестоимости с «Кодом номенклатуры» из отчёта. Если этих колонок нет, используется артикул продавца. Загружайте периоды без пересечений, если в выгрузках нет ID операций. <a href="https://seller.wildberries.ru/instructions/ru/ru/material/how-to-read-fimancial-reports-detalization">Справка Wildberries</a></p></details></section>
 <section class="panel"><h2>Товар и условия расчёта</h2><div class="grid">
 <label>Поиск по названию или артикулу<input id="query" type="search" placeholder="Введите название"></label>
 <label>Товар<select id="product"></select></label>
@@ -29,13 +29,14 @@
 </div>
 <section class="panel"><h2>Расходы по товару</h2><p id="basis"></p><div class="scroll"><table><thead><tr><th>Статья</th><th>За весь период</th><th>На единицу</th></tr></thead><tbody id="expenses"></tbody></table></div><p id="shared"></p><details><summary>Как рассчитана цена</summary><p>Доля удержаний из выручки = (цена продавца × количество за вычетом возвратов − чистое перечисление) ÷ чистая выручка продавца. Минимальная цена после скидки продавца = (себестоимость + отдельные расходы на чистую единицу + целевая прибыль) ÷ (1 − доля удержаний). Рекомендованная цена учитывает плановую скидку продавца и округляется вверх до рубля.</p><p>Скидка площадки оценивается по разнице цен продавца и покупателя в строках продаж. Удержания, отражённые в перечислении, уже учтены. Общие расходы без артикула показываются отдельно. Данные хранятся в этом браузере. Работа с карточками через кабинет продавца выполняется вручную.</p></details></section>
 </main>
+<script src="./xlsx.full.min.js"></script>
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
 const attrs = {
-  sku:['артикул поставщика','артикул продавца','артикул','артикул wb','код номенклатуры'],
+  sku:['артикул wb','код номенклатуры','артикул вайлдберриз','артикул поставщика','артикул продавца','артикул'],
   name:['наименование','название товара','название','наименование товара','товар'],
-  cost:['себестоимость','себестоимость товара','стоимость','себестоимость руб','стоимость руб'],
+  cost:['себестоимость','себестимость','себестоимость товара','стоимость','себестоимость руб','стоимость руб'],
   op:['обоснование для оплаты','операция','тип документа'],
   qty:['количество','кол во'],
   price:['цена продавца','цена розничная с учетом согласованной скидки','цена розничная'],
@@ -155,11 +156,16 @@ function locate(rows,mode){
 async function parse(buffer,filename,mode){
   let tables;
   if(/\.xlsx$/i.test(filename)) tables=await workbook(buffer);
+  else if(mode==='cost' && /\.xls$/i.test(filename)){
+    if(!globalThis.XLSX) throw Error('Не удалось загрузить модуль XLS. Обновите страницу или откройте копию файла в формате XLSX.');
+    const book=XLSX.read(new Uint8Array(buffer),{type:'array',cellHTML:false});
+    tables=book.SheetNames.map(name=>XLSX.utils.sheet_to_json(book.Sheets[name],{header:1,raw:true}));
+  }
   else if(/\.csv$/i.test(filename)){
     let decoded;
     try{decoded=new TextDecoder('utf-8',{fatal:true}).decode(buffer);}catch{decoded=new TextDecoder('windows-1251').decode(buffer);}
     tables=[csv(decoded)];
-  }else throw Error('Выберите файл XLSX или CSV');
+  }else throw Error(mode==='cost' ? 'Выберите файл XLS, XLSX или CSV' : 'Выберите файл XLSX или CSV');
   for await(const table of tables){
     const located=locate(table,mode);
     if(located) return normalize(located,mode);
@@ -174,6 +180,7 @@ function normalize({rows,indexes,cols,header},mode){
     try{
       if(mode==='cost'){
         const cost=amount(at('cost'));
+        if((!sku || sku==='0') && !cost && !name) return;
         if(!sku || cost===null || cost<0) throw Error('Нужен артикул и неотрицательная себестоимость');
         if(seen.has(sku)) throw Error('Артикул «'+sku+'» встречается дважды');
         seen.add(sku);output.push({sku,name,cost});return;
@@ -327,14 +334,18 @@ async function upload(input,mode){
     try{
       const buffer=await file.arrayBuffer(), next={...state,reports:[...state.reports]};
       const hash=mode==='report' ? await fingerprint(buffer) : '';
-      if(mode==='report' && next.reports.some(r=>r.hash===hash)){messages.push(file.name+' — уже загружен');continue;}
+      if(mode==='report' && next.reports.some(r=>r.hash===hash && r.articleMapping===2)){messages.push(file.name+' — уже загружен');continue;}
       const rows=await parse(buffer,file.name,mode);
       let count=rows.length;
       if(mode==='cost'){
         const prices=new Map(state.costs.map(row=>[row.sku,row]));
         for(const row of rows) prices.set(row.sku,{...row,name:row.name||prices.get(row.sku)?.name||''});
         next.costs=[...prices.values()];next.costName=file.name;
-      }else count=addReport(next,rows,file.name,hash);
+      }else{
+        next.reports=next.reports.filter(r=>r.hash!==hash);
+        count=addReport(next,rows,file.name,hash);
+        next.reports.at(-1).articleMapping=2;
+      }
       await access(next);
       state=next;
       messages.push(file.name+' — '+count+' строк');
