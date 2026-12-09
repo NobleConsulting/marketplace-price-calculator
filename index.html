@@ -1,0 +1,377 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Калькулятор цены маркетплейса</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f6f3;color:#192620;font:16px/1.5 "Segoe UI",sans-serif}main{max-width:1120px;margin:auto;padding:42px 22px}h1{font-size:clamp(28px,5vw,46px);letter-spacing:-.05em;margin:0}h2{font-size:19px;margin:0 0 14px}p{margin:7px 0 16px;color:#4c6157}.panel,.metric{background:white;border:1px solid #dbe4dd;border-radius:16px;padding:22px;margin-top:16px}.grid,.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}.uploads{display:grid;grid-template-columns:1fr 1fr;gap:12px}label{display:block;font-weight:600}input,select,button{font:inherit;padding:9px;border:1px solid #a3b8ab;border-radius:8px;background:white;color:inherit;max-width:100%}input,select{width:100%;margin-top:5px}button,summary{cursor:pointer}.import{background:#e7eee8;padding:12px;border-radius:10px}.metric:first-child{background:#153e31;color:white;border-color:#153e31}.metric b{display:block;font-size:clamp(22px,4vw,34px);margin-top:8px;line-height:1.2}small{display:block;margin-top:8px}.muted{color:#52675c}.metric:first-child small{color:#c9e7d8}table{width:100%;border-collapse:collapse}th,td{padding:9px;border-bottom:1px solid #e2e8e3;text-align:left}th:nth-child(n+2),td:nth-child(n+2){text-align:right}.scroll{overflow:auto}a{color:#14583e}.error{color:#a0281e;font-weight:600}code{overflow-wrap:anywhere}@media(max-width:670px){.grid,.uploads,.metrics{grid-template-columns:1fr}.metric{margin-top:0}.metrics{margin-top:16px}main{padding-top:23px}}
+</style>
+<main>
+<h1>Калькулятор цены маркетплейса</h1>
+<p>Рекомендация по артикулу на основе себестоимости и накопленных отчётов.</p>
+<section class="panel"><h2>Загрузка данных</h2><div class="uploads">
+<label class="import">Себестоимость по артикулам<input id="costFile" type="file" accept=".xlsx,.csv"><small>Новый файл обновляет перечисленные в нём артикулы.</small></label>
+<label class="import">Детализированные отчёты<input id="reportFiles" type="file" multiple accept=".xlsx,.csv"><small>Новые отчёты добавляются к истории.</small></label>
+</div><p id="status" role="status"></p><details><summary>История загрузок и форматы файлов</summary><p id="history"></p><p>CSV (UTF-8 или Windows-1251) и XLSX. В книге используется первая таблица с распознанными заголовками.</p>
+<p>Себестоимость <a id="costTemplate" download="себестоимость.csv">↓ шаблон CSV</a><br><code>Артикул;Наименование;Себестоимость</code></p>
+<p>Отчёт <a id="reportTemplate" download="детализация.csv">↓ шаблон CSV</a><br><code>Артикул;Операция;Количество;Цена продавца;Цена покупателя;К перечислению;Расход: Логистика</code></p>
+<p>В универсальном отчёте цены указываются за штуку, перечисление и расходы — суммой за строку. Продажи и возвраты указываются отдельными строками с положительными суммами перечисления. Дополнительные денежные колонки начинайте с «Расход:». Положительное значение означает удержание, отрицательное — возмещение. Для операций вне продажи указывайте «Услуга». Добавьте «ID операции», если отчёты могут пересекаться.</p>
+<p>Для Wildberries используйте детализацию отчёта реализации и один тип артикула в обеих таблицах. При наличии нескольких колонок артикулов сначала используется артикул продавца. В файле себестоимости храните артикулы с ведущими нулями как текст. Загружайте периоды без пересечений, если в выгрузках нет ID операций. <a href="https://seller.wildberries.ru/instructions/ru/ru/material/how-to-read-fimancial-reports-detalization">Справка Wildberries</a></p></details></section>
+<section class="panel"><h2>Товар и условия расчёта</h2><div class="grid">
+<label>Поиск по названию или артикулу<input id="query" type="search" placeholder="Введите название"></label>
+<label>Товар<select id="product"></select></label>
+<label>Цена карточки до скидки продавца, ₽<input id="card" type="number" min="0" step="0.01" placeholder="Введите цену"></label>
+<label>Целевая прибыль с единицы, ₽<input id="profit" type="number" min="0" step="0.01" value="0"></label>
+<label>Плановая скидка продавца, %<input id="planned" type="number" min="0" max="99.99" step="0.01" value="0"></label>
+</div><small class="muted">При нулевой целевой прибыли расчёт даёт порог безубыточности. Цена карточки для расчёта предельной скидки вводится вручную.</small></section>
+<div class="metrics" aria-live="polite">
+<div class="metric">Рекомендованная цена карточки<b id="recommended">—</b><small>До плановой скидки продавца</small></div>
+<div class="metric">Максимальная скидка продавца<b id="maximum">—</b><small id="maxNote">От введённой цены карточки</small></div>
+<div class="metric">Оценка цены покупателя<b id="buyer">—</b><small id="buyerNote">По средней скидке площадки</small></div>
+</div>
+<section class="panel"><h2>Расходы по товару</h2><p id="basis"></p><div class="scroll"><table><thead><tr><th>Статья</th><th>За весь период</th><th>На единицу</th></tr></thead><tbody id="expenses"></tbody></table></div><p id="shared"></p><details><summary>Как рассчитана цена</summary><p>Доля удержаний из выручки = (цена продавца × количество за вычетом возвратов − чистое перечисление) ÷ чистая выручка продавца. Минимальная цена после скидки продавца = (себестоимость + отдельные расходы на чистую единицу + целевая прибыль) ÷ (1 − доля удержаний). Рекомендованная цена учитывает плановую скидку продавца и округляется вверх до рубля.</p><p>Скидка площадки оценивается по разнице цен продавца и покупателя в строках продаж. Удержания, отражённые в перечислении, уже учтены. Общие расходы без артикула показываются отдельно. Данные хранятся в этом браузере. Работа с карточками через кабинет продавца выполняется вручную.</p></details></section>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const attrs = {
+  sku:['артикул поставщика','артикул продавца','артикул','артикул wb','код номенклатуры'],
+  name:['наименование','название товара','название','наименование товара','товар'],
+  cost:['себестоимость','себестоимость товара','стоимость','себестоимость руб','стоимость руб'],
+  op:['обоснование для оплаты','операция','тип документа'],
+  qty:['количество','кол во'],
+  price:['цена продавца','цена розничная с учетом согласованной скидки','цена розничная'],
+  buyer:['цена покупателя'],
+  sale:['вайлдберриз реализовал товар пр'],
+  payout:['к перечислению','к перечислению продавцу за реализованный товар'],
+  id:['id операции','rrd id','rrd_id','номер строки отчета','id строки'],
+  report:['номер отчета','номер отчета реализации'],
+  acquiring:['компенсация платежных услуг комиссия за интеграцию платежных сервисов','эквайринг комиссия за организацию платежей','эквайринг'],
+};
+const direct = [
+  [/^(услуги по доставке товара покупателю|логистика|стоимость логистики)( руб)?$/, 'Логистика'],
+  [/^(хранение|стоимость хранения)( руб)?$/, 'Хранение'],
+  [/^(платная приемка|приемка|стоимость приемки|стоимость платной приемки|операции на приемке)( руб)?$/, 'Приёмка'],
+  [/^(общая сумма штрафов|штрафы|штраф)( руб)?$/, 'Штрафы'],
+  [/^(удержания|прочие удержания|сумма удержания)( руб)?$/, 'Прочие удержания'],
+  [/^(реклама|расходы на рекламу|продвижение)( руб)?$/, 'Реклама'],
+  [/^корректировка вознаграждения вайлдберриз вв$/, 'Корректировка вознаграждения'],
+  [/^возмещение за выдачу и возврат товаров на пвз$/, 'Услуги ПВЗ'],
+  [/^услуга по обработке товара$/, 'Обработка товара'],
+  [/^услуга по подготовке короба к складской обработке$/, 'Подготовка короба'],
+  [/^стоимость участия в программе лояльности$/, 'Программа лояльности'],
+  [/^сумма удержанная за начисленные баллы программы лояльности$/, 'Начисленные баллы лояльности'],
+  [/^компенсация скидки по программе лояльности$/, 'Компенсация скидки по программе лояльности'],
+  [/^разовое изменение срока перечисления денежных средств$/, 'Изменение срока перечисления']
+];
+const norm = value => String(value ?? '').toLowerCase().replaceAll('ё','е').replace(/[^а-яa-z0-9]+/g,' ').trim();
+const key = value => String(value ?? '').trim();
+function amount(value) {
+  const clean = key(value).replace(/[\s₽]/g,'').replace(',','.');
+  if (!clean || /^[-—–]$/.test(clean)) return null;
+  if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(clean) || !Number.isFinite(Number(clean))) throw Error('Некорректное число «'+value+'»');
+  return Number(clean);
+}
+function csv(source) {
+  source=source.replace(/^\uFEFF/,'');
+  const first=source.split(/\r?\n/,1)[0].replace(/"(?:[^"]|"")*"/g,'');
+  const delimiter=[';','\t',','].sort((a,b)=>first.split(b).length-first.split(a).length)[0];
+  const rows=[]; let cells=[],field='',quoted=false;
+  for(let i=0;i<source.length;i++){
+    const c=source[i];
+    if(c==='"' && quoted && source[i+1]==='"'){field+='"';i++;}
+    else if(c==='"' && (quoted || !field)){quoted=!quoted;}
+    else if(!quoted && c===delimiter){cells.push(field);field='';}
+    else if(!quoted && (c==='\n'||c==='\r')){
+      if(c==='\r' && source[i+1]==='\n') i++;
+      rows.push([...cells,field]);cells=[];field='';
+    } else field+=c;
+  }
+  if(quoted) throw Error('В CSV есть незакрытая кавычка');
+  if(field || cells.length) rows.push([...cells,field]);
+  return rows;
+}
+async function workbook(buffer) {
+  const bytes=new Uint8Array(buffer), view=new DataView(buffer), files=new Map(), decoder=new TextDecoder();
+  let end=bytes.length-22;
+  while(end>=Math.max(0,bytes.length-65557) && view.getUint32(end,true)!==0x06054b50) end--;
+  if(end<Math.max(0,bytes.length-65557)) throw Error('Не удалось прочитать XLSX');
+  let position=view.getUint32(end+16,true);
+  for(let i=0;i<view.getUint16(end+10,true);i++){
+    if(view.getUint32(position,true)!==0x02014b50) throw Error('Повреждён архив XLSX');
+    const length=view.getUint16(position+28,true);
+    const name=decoder.decode(bytes.subarray(position+46,position+46+length));
+    files.set(name,[view.getUint32(position+42,true),view.getUint32(position+20,true),view.getUint16(position+10,true)]);
+    position+=46+length+view.getUint16(position+30,true)+view.getUint16(position+32,true);
+  }
+  async function xml(name){
+    if(!files.has(name)) throw Error('В XLSX отсутствует '+name);
+    const [offset,length,method]=files.get(name);
+    const start=offset+30+view.getUint16(offset+26,true)+view.getUint16(offset+28,true);
+    const raw=bytes.subarray(start,start+length);
+    if(method!==0 && method!==8) throw Error('Неподдерживаемое сжатие XLSX');
+    const data=method===0 ? raw : await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer();
+    const doc=new DOMParser().parseFromString(decoder.decode(data),'application/xml');
+    if(doc.getElementsByTagName('parsererror').length) throw Error('Повреждены данные XLSX');
+    return doc;
+  }
+  const nodes=(element,name)=>Array.from(element.getElementsByTagNameNS('*',name));
+  const strings=files.has('xl/sharedStrings.xml') ? nodes(await xml('xl/sharedStrings.xml'),'si').map(e=>nodes(e,'t').map(t=>t.textContent).join('')) : [];
+  const relations=new Map(nodes(await xml('xl/_rels/workbook.xml.rels'),'Relationship').map(e=>[e.getAttribute('Id'),e.getAttribute('Target')]));
+  const sheets=nodes(await xml('xl/workbook.xml'),'sheet');
+  return {async *[Symbol.asyncIterator]() {
+    for(const sheet of sheets){
+      const target=relations.get(sheet.getAttribute('r:id') ?? sheet.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships','id'));
+      if(!target || !target.includes('worksheets/')) continue;
+      const path=target.startsWith('/') ? target.slice(1) : 'xl/'+target;
+      yield nodes(await xml(path),'row').map(row=>{
+        const values=[];
+        for(const cell of nodes(row,'c')){
+          const letters=(cell.getAttribute('r') ?? '').match(/^[A-Z]+/)?.[0];
+          const index=letters ? [...letters].reduce((n,c)=>n*26+c.charCodeAt(0)-64,0)-1 : values.length;
+          const value=nodes(cell,'v')[0]?.textContent ?? '';
+          const type=cell.getAttribute('t');
+          values[index]=type==='s' ? strings[Number(value)] : type==='inlineStr' ? nodes(cell,'t').map(e=>e.textContent).join('') : value;
+        }
+        return values;
+      });
+    }
+  }};
+}
+function locate(rows,mode){
+  for(const [header,row] of rows.slice(0,40).entries()){
+    const names=Array.from(row,norm);
+    const indexes=Object.fromEntries(Object.entries(attrs).map(([k,aliases])=>[k,aliases.map(alias=>names.indexOf(norm(alias))).find(i=>i>=0)??-1]));
+    if(indexes.sku<0 || (mode==='cost' ? indexes.cost<0 : ['op','qty','price','payout'].some(k=>indexes[k]<0))) continue;
+    const cols=new Map();
+    row.forEach((label,i)=>{
+      const explicit=key(label).match(/^расход\s*:\s*(.+)$/i);
+      const matched=direct.find(([pattern])=>pattern.test(names[i]))?.[1];
+      if(!explicit && !matched) return;
+      const name=explicit?.[1].trim() ?? matched;
+      if(!cols.has(norm(name)) || explicit) cols.set(norm(name),{name,i,sign:!explicit && name.startsWith('Компенсация') ? -1 : 1});
+    });
+    return {rows:rows.slice(header+1),indexes,cols:[...cols.values()],header};
+  }
+}
+async function parse(buffer,filename,mode){
+  let tables;
+  if(/\.xlsx$/i.test(filename)) tables=await workbook(buffer);
+  else if(/\.csv$/i.test(filename)){
+    let decoded;
+    try{decoded=new TextDecoder('utf-8',{fatal:true}).decode(buffer);}catch{decoded=new TextDecoder('windows-1251').decode(buffer);}
+    tables=[csv(decoded)];
+  }else throw Error('Выберите файл XLSX или CSV');
+  for await(const table of tables){
+    const located=locate(table,mode);
+    if(located) return normalize(located,mode);
+  }
+  throw Error(mode==='cost' ? 'Нужны колонки «Артикул» и «Себестоимость»' : 'Не найдены колонки артикула, операции, количества, цены продавца или перечисления');
+}
+function normalize({rows,indexes,cols,header},mode){
+  const output=[],seen=new Set();
+  rows.forEach((row,i)=>{
+    if(!row.some(v=>key(v))) return;
+    const at=k=>row[indexes[k]], sku=key(at('sku')), name=key(at('name'));
+    try{
+      if(mode==='cost'){
+        const cost=amount(at('cost'));
+        if(!sku || cost===null || cost<0) throw Error('Нужен артикул и неотрицательная себестоимость');
+        if(seen.has(sku)) throw Error('Артикул «'+sku+'» встречается дважды');
+        seen.add(sku);output.push({sku,name,cost});return;
+      }
+      const op=norm(at('op'));
+      const direction=/^(продажа|sale)$/.test(op) ? 1 : /^(возврат|return)$/.test(op) ? -1 : 0;
+      const payout=amount(at('payout')), qty=amount(at('qty')), price=amount(at('price'));
+      const expenses=cols.map(({name,i,sign})=>[name,sign*(amount(row[i])??0)]).filter(([,sum])=>sum!==0);
+      const rawId=key(at('id'));
+      const id=rawId && rawId!=='0' ? JSON.stringify([key(at('report')),rawId]) : '';
+      if(direction){
+        if(!sku || !qty || !(price>0) || payout===null) throw Error('Для продажи/возврата нужны артикул, количество, цена и перечисление (включая 0)');
+        const units=Math.abs(qty)*direction, gross=price*units, net=direction===-1 ? -Math.abs(payout) : payout;
+        const paymentFee=amount(at('acquiring'))??0;
+        const acquiring=paymentFee*(direction===-1 && paymentFee>0 ? -1 : 1);
+        const buyerPrice=amount(at('buyer')), realized=amount(at('sale'));
+        const buyerGross=buyerPrice!==null ? buyerPrice*units : realized===null ? null : Math.abs(realized);
+        expenses.push(['Эквайринг (в перечислении)',acquiring],['Прочая разница с перечислением',gross-net-acquiring]);
+        output.push({sku,name,id,units,gross,net,observed:direction===1 && buyerGross>0 ? [gross,buyerGross] : null,expenses});
+      }else{
+        if(payout && !op.startsWith('возмещение издержек по перевозке')) expenses.push(['Прочие перечисления и корректировки',-payout]);
+        if(expenses.length) output.push({sku,name,id,units:0,gross:0,net:0,observed:null,expenses});
+      }
+    }catch(error){throw Error('Строка '+(header+i+2)+'. '+error.message);}
+  });
+  if(!output.length) throw Error('В таблице нет данных для импорта');
+  return output;
+}
+
+let state={costs:[],reports:[],costName:'',settings:{}}, db, busy=false;
+let products=new Map(), unassigned=new Map();
+function database(){
+  return new Promise((resolve,reject)=>{
+    const request=indexedDB.open('marketplace-price-calculator-v1',1);
+    request.onupgradeneeded=()=>request.result.createObjectStore('data');
+    request.onsuccess=()=>resolve(request.result);
+    request.onerror=()=>reject(request.error);
+  });
+}
+function access(value){
+  return new Promise((resolve,reject)=>{
+    const transaction=db.transaction('data',value ? 'readwrite' : 'readonly');
+    const object=transaction.objectStore('data');
+    const request=value ? object.put(value,'state') : object.get('state');
+    transaction.oncomplete=()=>resolve(request.result);
+    transaction.onerror=transaction.onabort=()=>reject(transaction.error);
+  });
+}
+const title=p=>p.name ? p.name+' · '+p.sku : p.sku;
+const sumExpenses=(map,entries)=>entries.forEach(([name,sum])=>map.set(name,(map.get(name)??0)+sum));
+function aggregate(){
+  products=new Map();
+  unassigned=new Map();
+  const get=sku=>{
+    if(!products.has(sku)) products.set(sku,{sku,name:'',units:0,gross:0,net:0,retail:0,buyer:0,expenses:new Map()});
+    return products.get(sku);
+  };
+  for(const report of state.reports) for(const row of report.rows){
+    if(!row.sku){sumExpenses(unassigned,row.expenses);continue;}
+    const p=get(row.sku);
+    if(row.name) p.name=row.name;
+    p.units+=row.units; p.gross+=row.gross; p.net+=row.net;
+    if(row.observed){p.retail+=row.observed[0];p.buyer+=row.observed[1];}
+    sumExpenses(p.expenses,row.expenses);
+  }
+  for(const data of state.costs){const p=get(data.sku);p.cost=data.cost;if(data.name) p.name=data.name;}
+  $('history').textContent=[state.costName && 'Себестоимость: '+state.costName, ...state.reports.map(r=>r.name+' ('+r.rows.length+' строк)')].filter(Boolean).join(' · ') || 'Файлы ещё не загружены.';
+  $('shared').textContent=unassigned.size ? 'Расходы без артикула: '+[...unassigned].map(([n,v])=>n+' '+rub(v)).join(' · ')+'. Для учёта по товару добавьте распределённые суммы с артикулами в отдельный отчёт.' : '';
+  options();
+}
+const fmt=new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2});
+const rub=value=>Number.isFinite(value) ? fmt.format(value)+' ₽' : '—';
+const pct=value=>Number.isFinite(value) ? fmt.format(value*100)+' %' : '—';
+function options(){
+  const previous=$('product').value;
+  const query=key($('query').value).toLowerCase();
+  const matches=[...products.values()].filter(p=>title(p).toLowerCase().includes(query)).sort((a,b)=>title(a).localeCompare(title(b),'ru'));
+  $('product').replaceChildren(...matches.map(p=>new Option(title(p),p.sku)));
+  if(matches.some(p=>p.sku===previous)) $('product').value=previous;
+  if(!matches.length) $('product').add(new Option(products.size ? 'Товар не найден' : 'Загрузите данные',''));
+  loadSettings();
+}
+function loadSettings(){
+  const settings=Object.hasOwn(state.settings,$('product').value) ? state.settings[$('product').value] : {};
+  for(const name of ['card','profit','planned']) $(name).value=settings[name]??(name==='card'?'':0);
+  render();
+}
+function calculate(p,profit,planned,card){
+  const rate=1-p.net/p.gross;
+  const separate=[...p.expenses].filter(([name])=>!embedded.has(name)).reduce((sum,[,value])=>sum+value,0);
+  const valid=p.cost!==undefined && p.units>0 && p.gross>0 && p.net>0 && Number.isFinite(profit) && profit>=0;
+  const floor=valid ? Math.max(0,(p.cost+separate/p.units+profit)/(1-rate)) : NaN;
+  const recommendation=Number.isFinite(planned) && planned>=0 && planned<1 ? Math.max(1,Math.ceil(floor/(1-planned))) : NaN;
+  const maximum=card>0 && card>=floor ? Math.min(.9999,Math.floor((1-floor/card)*10000+1e-9)/10000) : NaN;
+  const subsidy=p.retail>0 && p.buyer<=p.retail ? 1-p.buyer/p.retail : NaN;
+  return {rate,separate,floor,recommendation,maximum,subsidy,buyer:recommendation*(1-planned)*(1-subsidy)};
+}
+const embedded=new Set(['Эквайринг (в перечислении)','Прочая разница с перечислением']);
+function render(){
+  const p=products.get($('product').value);
+  const card=$('card').valueAsNumber, profit=$('profit').valueAsNumber, planned=$('planned').valueAsNumber/100;
+  const result=p ? calculate(p,profit,planned,card) : {};
+  $('recommended').textContent=rub(result.recommendation);
+  $('maximum').textContent=pct(result.maximum);
+  $('buyer').textContent=rub(result.buyer);
+  $('maxNote').textContent=card>0 && card<result.floor ? 'Текущая цена ниже необходимого минимума' : 'От введённой цены карточки';
+  $('buyerNote').textContent=Number.isFinite(result.subsidy) ? 'Средняя скидка площадки '+pct(result.subsidy) : 'Нет сопоставимых цен покупателя и продавца';
+  $('basis').textContent=p ? 'Артикул '+p.sku+' · '+fmt.format(p.units)+' шт. за вычетом возвратов · '+state.reports.length+' отч. · Удержания из выручки '+(p.gross>0 ? pct(result.rate) : '—')+' · Минимальная цена после скидки продавца '+rub(result.floor)+(p.cost===undefined ? ' · Добавьте себестоимость.' : !(p.units>0 && p.gross>0 && p.net>0) ? ' · Для цены нужны положительные чистые продажи, выручка и перечисление.' : '') : 'Выберите товар после загрузки файлов.';
+  $('expenses').replaceChildren();
+  if(!p) return;
+  const entries=[['Себестоимость',NaN,p.cost]];
+  for(const [name,total] of p.expenses) entries.push([name,total,p.units>0 ? total/p.units : NaN]);
+  if(p.expenses.size) entries.push(['Итого расходы площадки',p.gross-p.net+result.separate,p.units>0 ? (p.gross-p.net+result.separate)/p.units : NaN]);
+  for(const [name,total,unit] of entries){
+    const tr=$('expenses').insertRow();
+    for(const value of [name,rub(total),rub(unit)]) tr.insertCell().textContent=value;
+  }
+}
+function status(text,error=false){$('status').textContent=text;$('status').classList.toggle('error',error);}
+async function fingerprint(buffer){
+  if(!globalThis.crypto?.subtle) throw Error('Откройте файл в современной версии Edge или Chrome');
+  const hash=await crypto.subtle.digest('SHA-256',buffer);
+  return Array.from(new Uint8Array(hash),byte=>byte.toString(16).padStart(2,'0')).join('');
+}
+function addReport(next,rows,name,hash){
+  const existing=new Map();
+  for(const report of next.reports) for(const row of report.rows) if(row.id) existing.set(row.id,JSON.stringify(row));
+  const fresh=[];
+  for(const row of rows){
+    if(row.id){
+      const content=JSON.stringify(row);
+      if(existing.has(row.id)){
+        if(existing.get(row.id)!==content) throw Error('Обнаружен ID операции с разными данными: '+row.id);
+        continue;
+      }
+      existing.set(row.id,content);
+    }
+    fresh.push(row);
+  }
+  next.reports.push({name,hash,rows:fresh});
+  return fresh.length;
+}
+async function upload(input,mode){
+  const files=Array.from(input.files);
+  if(!files.length || busy) return;
+  busy=true;
+  for(const id of ['costFile','reportFiles','card','profit','planned']) $(id).disabled=true;
+  status('Читаю файлы…');
+  const messages=[];let errors=false;
+  for(const file of files){
+    try{
+      const buffer=await file.arrayBuffer(), next={...state,reports:[...state.reports]};
+      const hash=mode==='report' ? await fingerprint(buffer) : '';
+      if(mode==='report' && next.reports.some(r=>r.hash===hash)){messages.push(file.name+' — уже загружен');continue;}
+      const rows=await parse(buffer,file.name,mode);
+      let count=rows.length;
+      if(mode==='cost'){
+        const prices=new Map(state.costs.map(row=>[row.sku,row]));
+        for(const row of rows) prices.set(row.sku,{...row,name:row.name||prices.get(row.sku)?.name||''});
+        next.costs=[...prices.values()];next.costName=file.name;
+      }else count=addReport(next,rows,file.name,hash);
+      await access(next);
+      state=next;
+      messages.push(file.name+' — '+count+' строк');
+    }catch(error){errors=true;messages.push(file.name+' — '+error.message);}
+  }
+  input.value='';
+  busy=false;
+  for(const id of ['costFile','reportFiles','card','profit','planned']) $(id).disabled=false;
+  aggregate();
+  status(messages.join(' · '),errors);
+}
+$('costFile').onchange=e=>upload(e.target,'cost');
+$('reportFiles').onchange=e=>upload(e.target,'report');
+$('query').oninput=options;
+$('product').onchange=loadSettings;
+for(const name of ['card','profit','planned']) $(name).oninput=()=>{
+  const sku=$('product').value;
+  if(sku){
+    state.settings={...state.settings,[sku]:Object.fromEntries(['card','profit','planned'].map(id=>[id,$(id).value]))};
+    if(db && !busy) access(state).catch(()=>status('Не удалось сохранить условия расчёта.',true));
+  }
+  render();
+};
+for(const [id,content] of [
+  ['costTemplate','Артикул;Наименование;Себестоимость\r\nA-001;Товар из примера;400\r\n'],
+  ['reportTemplate','Артикул;Операция;Количество;Цена продавца;Цена покупателя;К перечислению;Расход: Логистика;ID операции\r\nA-001;Продажа;2;1000;850;1600;120;пример-1\r\n']
+]) $(id).href=URL.createObjectURL(new Blob(['\uFEFF',content],{type:'text/csv;charset=utf-8'}));
+(async()=>{
+  $('costFile').disabled=$('reportFiles').disabled=true;
+  aggregate();
+  try{
+    db=await database();
+    state=await access()||state;
+    aggregate();
+    $('costFile').disabled=$('reportFiles').disabled=false;
+    status(state.costs.length+' арт. с себестоимостью · '+state.reports.length+' отч.');
+  }catch{status('Хранилище браузера недоступно. Откройте файл в обычном окне Edge или Chrome.',true);}
+})();
+</script>
+</html>
